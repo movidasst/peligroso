@@ -1,0 +1,1809 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Guía Interactiva SST - La movida de SST</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Configuración de Colores y Fuentes -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'marca-verde': '#00b050',
+                        'marca-verde-dark': '#008a40',
+                    }
+                },
+                fontFamily: {
+                    sans: ['Inter', 'sans-serif'],
+                },
+            },
+        }
+    </script>
+    
+    <!-- Fuentes de Google -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- Librerías para PDF -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+    
+    <!-- SDK de Firebase -->
+    <script type="module">
+        // Importar las funciones que necesitas
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInWithCustomToken, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, doc, addDoc, deleteDoc, onSnapshot, query, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // --- Configuración de Firebase ---
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let db, auth, userId;
+        let processCollectionRef, scenariosCollectionRef;
+
+        // Almacenes de datos locales (sincronizados con Firebase)
+        let processStore = []; // { id, name }
+        let scenarioRows = []; // { id, ...data }
+        
+        // --- Referencias a Elementos DOM (globales para el script) ---
+        let processListEl, procesoSelect, resultsTableBody, resultsSection, resultsCount, userInfoEl;
+
+        // --- CONSTANTES DE DATOS (PELIGROS, EVENTOS, ETC.) ---
+
+        const HAZARD_CATEGORIES = [
+            {
+                category: "1. Físicos",
+                items: [
+                    "Ruido (continuo, de impacto)",
+                    "Vibraciones (mano-brazo, cuerpo entero)",
+                    "Estrés térmico (calor, frío)",
+                    "Radiaciones ionizantes (Rayos X, Gamma)",
+                    "Radiaciones no ionizantes (UV, IR, láser, RF, microondas)",
+                    "Presión (hiperbárica, hipobárica)",
+                    "Iluminación (deficiente, excesiva, deslumbramiento)",
+                    "Humedad"
+                ]
+            },
+            {
+                category: "2. Químicos",
+                items: [
+                    "Polvos (inhalable, respirable, sílice)",
+                    "Humos (metálicos, de soldadura)",
+                    "Gases (tóxicos, asfixiantes, inflamables)",
+                    "Vapores (solventes orgánicos, ácidos)",
+                    "Líquidos (contacto con solventes, ácidos, bases, corrosivos)",
+                    "Nieblas y rocíos (pintura en spray, pesticidas)",
+                    "Material particulado"
+                ]
+            },
+            {
+                category: "3. Biológicos",
+                items: [
+                    "Virus (gripe, hepatitis, COVID-19)",
+                    "Bacterias (tétanos, legionella)",
+                    "Hongos (moho, levaduras)",
+                    "Parásitos",
+                    "Contacto con fluidos corporales (sangre, saliva)",
+                    "Picaduras o mordeduras de insectos/animales (zoonosis)"
+                ]
+            },
+            {
+                category: "4. Biomecánicos (Ergonómicos)",
+                items: [
+                    "Manipulación manual de cargas (levantar, empujar, halar)",
+                    "Movimientos repetitivos (ensamblaje, digitación)",
+                    "Posturas forzadas (cuclillas, brazos sobre el hombro, torsión)",
+                    "Esfuerzo de manos y brazos",
+                    "Postura estática (de pie, sentado por largos períodos)",
+                    "Diseño inadecuado del puesto de trabajo"
+                ]
+            },
+            {
+                category: "5. Psicosociales",
+                items: [
+                    "Alta carga de trabajo (presión de tiempo, volumen)",
+                    "Bajo control sobre el trabajo (poca autonomía)",
+                    "Bajo apoyo social (supervisores, compañeros)",
+                    "Acoso (laboral, sexual)",
+                    "Violencia en el trabajo (interna, externa)",
+                    "Inseguridad contractual",
+                    "Jornadas extensas o turnos rotativos",
+                    "Conflicto rol-familia"
+                ]
+            },
+            {
+                category: "6. Mecánicos (Seguridad)",
+                items: [
+                    "Partes móviles sin protección (atrapamiento, corte)",
+                    "Proyección de partículas (esmerilado, corte)",
+                    "Superficies o filos cortantes/punzantes",
+                    "Manejo de herramientas manuales (defectuosas, inadecuadas)",
+                    "Equipos a presión (calderas, compresores)",
+                    "Sistemas de izaje (grúas, polipastos)",
+                    "Vehículos (montacargas, transporte)"
+                ]
+            },
+            {
+                category: "7. Eléctricos (Seguridad)",
+                items: [
+                    "Contacto eléctrico directo (partes activas)",
+                    "Contacto eléctrico indirecto (carcasas energizadas)",
+                    "Arco eléctrico (cortocircuito)",
+                    "Electricidad estática (descarga, ignición)"
+                ]
+            },
+            {
+                category: "8. Locativos (Seguridad)",
+                items: [
+                    "Superficies de trabajo (resbaladizas, irregulares, con obstáculos)",
+                    "Escaleras y barandas (defectuosas, ausentes)",
+                    "Falta de orden y limpieza",
+                    "Almacenamiento inadecuado (caída de objetos)",
+                    "Espacios confinados (falta de oxígeno, gases)"
+                ]
+            },
+            {
+                category: "9. Meteorológicos (Naturales)",
+                items: [
+                    "Tormentas eléctricas",
+                    "Vientos fuertes",
+                    "Inundaciones",
+                    "Sismos",
+                    "Exposición solar extrema (trabajo a la intemperie)"
+                ]
+            }
+        ];
+
+        const EVENTOS = [
+            {
+                categoria: "Exposición o contacto con agentes físicos",
+                items: [
+                    { code: "11", label: "Contacto indirecto con un arco eléctrico, rayo (pasivo)" },
+                    { code: "12", label: "Contacto con corriente eléctrica" },
+                    { code: "13", label: "Contacto con sustancias u objetos ardientes" },
+                    { code: "14", label: "Contacto con objeto o entorno - frío o helado" },
+                    { code: "15", label: "Exposición o contacto accidental a radiaciones ionizantes" },
+                    { code: "16", label: "Exposición a cambios bruscos de presión" },
+                    { code: "17", label: "Exposición al radio de acción de una explosión" },
+                    { code: "18", label: "Exposición a ruido excesivo capaz de provocar trauma acústico" },
+                ],
+            },
+            {
+                categoria: "Contacto con sustancias nocivas (inhalación/ingestión/absorción/contacto)",
+                items: [
+                    { code: "21", label: "Contacto con sustancias peligrosas – sobre o a través de la piel y de los ojos" },
+                    { code: "22", label: "Contacto con sustancias peligrosas – a través del sistema digestivo tragando o comiendo" },
+                    { code: "23", label: "Exposición a sustancias tóxicas, corrosivas o irritantes" },
+                    { code: "29", label: "Otro Contacto – Tipo de lesión conocido del grupo 20 pero no mencionado anteriormente" },
+                ],
+            },
+            {
+                categoria: "Quedar sepultado o envuelto o inmerso en líquidos, gases, o partículas en suspensión",
+                items: [
+                    { code: "31", label: "Ahogamiento en un líquido" },
+                    { code: "32", label: "Quedar sepultado bajo un sólido" },
+                    { code: "33", label: "Envuelto por, rodeado de gases o de partículas en suspensión" },
+                    { code: "39", label: "Otro Contacto – Tipo de lesión conocido del grupo 30 pero no mencionado anteriormente" },
+                ],
+            },
+            {
+                categoria: "Caídas de personas",
+                items: [
+                    { code: "41", label: "Caída de diferente nivel" },
+                    { code: "42", label: "Caída de un mismo nivel" },
+                ],
+            },
+            {
+                categoria: "Choque contra el Agente Material",
+                items: [
+                    { code: "51", label: "Colisión contra una persona" },
+                    { code: "52", label: "Colisión contra un objeto estando la víctima está en movimiento" },
+                    { code: "53", label: "Colisión contra otro vehículo estando como chofer o dentro de una unidad vehícular." },
+                    { code: "59", label: "Otro tipo de choque o colisión no clasificado aquí." },
+                ],
+            },
+            {
+                categoria: "Golpeado por objetos",
+                items: [
+                    { code: "61", label: "Golpeado por un objeto - proyectado" },
+                    { code: "62", label: "Golpeado por un objeto - que cae" },
+                    { code: "63", label: "Golpeador por un objeto - en balanceo" },
+                    { code: "64", label: "Golpeado por objetos - producto de una explosión." },
+                    { code: "65", label: "Golpeado por un objeto - en movimiento" },
+                ],
+            },
+            {
+                categoria: "Pisar sobre",
+                items: [
+                    { code: "71", label: "Pisar en falso" },
+                    { code: "72", label: "Pisar sobre superficie resbalosa" },
+                    { code: "73", label: "Pisar sobre objetos punzantes." },
+                    { code: "79", label: "Pisar sobre objetos de forma no clasificada." },
+                ],
+            },
+            {
+                categoria: "Contacto con Agente material cortante, punzante, duro, rugoso - Sin especificar",
+                items: [
+                    { code: "81", label: "Contacto con un Agente material cortante (cuchillo u hoja)" },
+                    { code: "82", label: "Contacto con un Agente material punzante (clavo o herramienta afilada)" },
+                    { code: "83", label: "Contacto con un Agente material duro o rugoso" },
+                    { code: "84", label: "Contacto con un Agente material en movimiento que provoque fricción o abrasión." },
+                    { code: "89", label: "Otro Contacto - Tipo de lesión conocido del grupo 80 pero no mencionado anteriormente" },
+                ],
+            },
+            {
+                categoria: "Atrapado en, debajo, entre o por",
+                items: [
+                    { code: "91", label: "Atrapado o aplastado - en un Agente material" },
+                    { code: "92", label: "Atrapado o aplastado - debajo un Agente material" },
+                    { code: "93", label: "Atrapado, o aplastado - entre dos objetos" },
+                    { code: "94", label: "Atrapado por Agente material en moviemiento, con seccionamiento de un miembro o una parte del cuerpo." },
+                    { code: "99", label: "Otro atrapamiento - Tipo de lesión conocido del grupo 90 pero no mencionado anteriormente" },
+                ],
+            },
+            {
+                categoria: "Esfuerzos excesivos, movimientos violentos o choque mental excesiva",
+                items: [
+                    { code: "101", label: "Levantar cargas por encima de la capacidad física del trabajador." },
+                    { code: "102", label: "Moviento violento o esfuerzo excesivo" },
+                    { code: "103", label: "Sobreesfuerzo psíquico, choque mental" },
+                    { code: "109", label: "Otro Contacto - Tipo de lesión conocido del grupo 100 pero no mencionado anteriormente" },
+                ],
+            },
+            {
+                categoria: "Mordeduras, patadas, etc. (de animales o personas) - Sin especificar",
+                items: [
+                    { code: "121", label: "Mordedura" },
+                    { code: "122", label: "Picadura de un insecto, un pez" },
+                    { code: "123", label: "Golpes, patadas, cabezazos, estrangulamiento" },
+                    { code: "129", label: "Otro Contacto - Tipo de lesión conocido del grupo 120 pero no mencionado anteriormente" },
+                ],
+            },
+            {
+                categoria: "Otra forma de Accidente No Clasificado.",
+                items: [
+                    { code: "139", label: "Otra forma de accidente no clasificado en otros epigrafes." },
+                ],
+            },
+        ];
+
+        const CONSECUENCIAS = [
+            {
+                categoria: "Heridas (Excluye las hernias punzantes con daño a órganos internos)",
+                items: [
+                    { code: "1110", label: "Herida abierta" },
+                    { code: "1111", label: "Laceraciones" },
+                    { code: "1112", label: "Cortes, roturas" },
+                    { code: "1113", label: "Punzantes" },
+                    { code: "1114", label: "Por mordeduras" },
+                    { code: "1115", label: "Avulsión de uñas" },
+                    { code: "1116", label: "Abrasivas" },
+                    { code: "1119", label: "Otras heridas no clasificadas aquí" },
+                ],
+            },
+            {
+                categoria: "Traumatismos Superficiales.",
+                items: [
+                    { code: "1210", label: "Rasguños" },
+                    { code: "1211", label: "Abrasiones" },
+                    { code: "1212", label: "Ampollas" },
+                    { code: "1213", label: "Picaduras" },
+                    { code: "1214", label: "Emponzoñamiento" },
+                    { code: "1219", label: "Otros traumatismos superficiales no clasificados aquí" },
+                ],
+            },
+            {
+                categoria: "Contusiones y aplastamientos",
+                items: [
+                    { code: "1310", label: "Equimosis" },
+                    { code: "1311", label: "Hematomas (sin fracturas)" },
+                    { code: "1312", label: "Aplastamiento" },
+                    { code: "1313", label: "Contusión" },
+                    { code: "1314", label: "Magulladuras" },
+                    { code: "1319", label: "Otras contusiones y aplastamientos no clasíficados aquí" },
+                ],
+            },
+            {
+                categoria: "Fracturas",
+                items: [
+                    { code: "1410", label: "Fracturas cerradas" },
+                    { code: "1411", label: "Fracturas abiertas" },
+                    { code: "1419", label: "Otros tipos de fracturas de huesos" },
+                ],
+            },
+            {
+                categoria: "Luxaciones",
+                items: [
+                    { code: "1511", label: "Luxaciones con desplazamiento" },
+                    { code: "1512", label: "Dislocación" },
+                    { code: "1513", label: "Sublujación." },
+                    { code: "1519", label: "Otro tipo de lesiones similares no clasificadas bajo este título" },
+                ],
+            },
+            {
+                categoria: "Esguinces, Torceduras",
+                items: [
+                    { code: "1610", label: "Esquinces y/o torceduras, ruptura  muscular" },
+                    { code: "1611", label: "Desgarres de las articulaciones y de los músculos adyacentes." },
+                    { code: "1612", label: "Hemartrosis" },
+                    { code: "1613", label: "Laceraciones de los músculos a menos que vayan asociados con una herida abierta." },
+                    { code: "1619", label: "Lesiones de similar naturaleza no clasificadas bajo este título." },
+                ],
+            },
+            {
+                categoria: "Amputación y Enucleraciones",
+                items: [
+                    { code: "1710", label: "Amputación traumática parcial" },
+                    { code: "1711", label: "Amputación traumática total" },
+                    { code: "1716", label: "Avulsión traumática del ojo." },
+                    { code: "1719", label: "Ámputaciones o avulciones no clasificadas bajo este título." },
+                ],
+            },
+            {
+                categoria: "Traumatismo intracraneal",
+                items: [
+                    { code: "1810", label: "Con contusión" },
+                    { code: "1811", label: "Con laceración y contusiones cerebrales." },
+                    { code: "1812", label: "Hemorragia cerebral" },
+                    { code: "1816", label: "Conmociones traumáticas" },
+                    { code: "1817", label: "Sindrome explosivo neurológico" },
+                    { code: "1819", label: "Otras lesiones de traumatismo intracraneal no clasificadas bajo este título." },
+                ],
+            },
+            {
+                categoria: "Lesiones Internas del Tórax, Abdomen y Pelvis",
+                items: [
+                    { code: "1910", label: "Lesiones del tórax acompañadas o no de fracturas" },
+                    { code: "1911", label: "Conmoción traumática" },
+                    { code: "1912", label: "Hematomas" },
+                    { code: "1913", label: "Contusiones" },
+                    { code: "1914", label: "Ruptura traumática" },
+                    { code: "1915", label: "Desgarramiento de órganos internos" },
+                    { code: "1916", label: "Sindrome explosivo abdominal (efectos de una explosión)" },
+                    { code: "1917", label: "Algias relativas a la columna vertebral" },
+                    { code: "1919", label: "Lesiones de similar naturaleza no clasificadas bajo este título." },
+                ],
+            },
+            {
+                categoria: "Hernia",
+                items: [
+                    { code: "2010", label: "Hernia inguinal" },
+                    { code: "2011", label: "Hernia escrotal" },
+                    { code: "2012", label: "Hernia umbilical" },
+                    { code: "2015", label: "Estrangulamiento de hernia" },
+                    { code: "2019", label: "Lesiones de similar naturaleza no clasificadas bajo este título." },
+                ],
+            },
+            {
+                categoria:
+                    "Traumatismo de los Nervios y de la Médula Espinal (Excluye las Lesiones de los Nervios Complicadas con Fracturas y Otras Lesiones óseas.",
+                items: [
+                    { code: "2110", label: "Lesiones de los nervios (sin traumatismos óseos)" },
+                    { code: "2111", label: "Lesiones de la médula (sin traumatismo óseos)" },
+                    { code: "2112", label: "Lesiones de los nervios (sean o no acompañados por heridas abiertas)" },
+                    { code: "2119", label: "Otros traumatismos  de los nervios o de la médula espinal no clasificados bajo este título." },
+                ],
+            },
+            {
+                categoria: "Efectos de un cuerpo extraño que entre por orificio",
+                items: [],
+            },
+            {
+                categoria: "Quemaduras (Excluye traumatismo superficiales)",
+                items: [
+                    { code: "2310", label: "Quemaduras y escaldaduras (térmicas)" },
+                    { code: "2311", label: "Quemaduras químicas (corrosión)" },
+                    { code: "2312", label: "Por frío" },
+                    { code: "2313", label: "Por radiación solar" },
+                    { code: "2319", label: "Otros tipos de quemaduras, escaldaduras y congelación" },
+                ],
+            },
+            {
+                categoria:
+                    "Envenenamiento por drogas, medicamentos y productos (excluye los abusos de drogas sin dependencia, la dependencia de las drogas, ingestión o inhalación de sustancias tóxicas, corrosivas o cáusticas, las mordeduras de animales venenosos, las quemaduras quí",
+                items: [
+                    { code: "2410", label: "Sobredosis" },
+                    { code: "2411", label: "Sustancias erróneamente suministradas por inyección o tomadas por equivocación." },
+                ],
+            },
+            {
+                categoria:
+                    "Efectos tóxicos o infecciones de sustancias de procedencia no medicinal o agentes biológicos.",
+                items: [
+                    { code: "2510", label: "Ingestión, absorsión o inhalación de sustancias tóxicas, corrosivas o cáusticas." },
+                    { code: "2511", label: "Envenenamiento por mordeduras de animales venenosos." },
+                    { code: "2512", label: "Infecciones (enfermedades intestinales infecciosas, zoonosis específicas, protozoosis, enfermedades virales, micosis, etc.)" },
+                ],
+            },
+            {
+                categoria:
+                    "Efectos Nocivos de las Radiaciones (Excluye el Eritema Solar y las Quemaduras Debidas a Radiaciones Solares)",
+                items: [],
+            },
+            {
+                categoria: "Efectos del frío",
+                items: [
+                    { code: "2710", label: "Isquemia (vasoconstricción)" },
+                    { code: "2710", label: "Parestesia (adormecimiento)" },
+                    { code: "2719", label: "Efectos del frío no clasificados bajo este título." },
+                ],
+            },
+            {
+                categoria: "Efectos del calor",
+                items: [
+                    { code: "2810", label: "Golpe" },
+                    { code: "2811", label: "Síncope" },
+                    { code: "2812", label: "Agotamiento" },
+                    { code: "2813", label: "Fatiga transitoria" },
+                    { code: "2814", label: "Calambres" },
+                    { code: "2815", label: "Deshidratación" },
+                    { code: "2816", label: "Edema" },
+                ],
+            },
+            {
+                categoria: "Efectos del ruido y vibración",
+                items: [
+                    { code: "2910", label: "Traumatismo Sonoro (pérdida o disminución de la audición, que no sea consecuencia de otra lesión)" },
+                    { code: "2919", label: "Otros efectos del ruido, la vibración y la presión" },
+                ],
+            },
+            {
+                categoria: "Efectos de la Presión Atmosférica",
+                items: [
+                    { code: "3010", label: "Barotrauma óptico" },
+                    { code: "3011", label: "barotrauma sinusal (efectos en los senos paranasales)" },
+                    { code: "3012", label: "Anoxia" },
+                    { code: "3013", label: "Efectos de la descomposición (parálisis de los buzos y borracheras submarina)" },
+                    { code: "3019", label: "Otros efectos de la presión atmosférica no clasificados bajo este título" },
+                ],
+            },
+            {
+                categoria: "Efectos de Otras Causas Externas",
+                items: [
+                    { code: "3110", label: "Efectos de rayo (cuando no vaya acompañado de quemaduras)" },
+                    { code: "3111", label: "Efectos del hambre" },
+                    { code: "3112", label: "Efectos de la sed" },
+                    { code: "3113", label: "Efectos del agotamiento por exposición a la intemperie o por el ejercicio excesivo" },
+                    { code: "3114", label: "Mareos debidos al movimiento (mareos por viajes)" },
+                    { code: "3119", label: "Otras efectos por causas externar no clasificados" },
+                ],
+            },
+            {
+                categoria: "Ahogamiento y asfixia",
+                items: [
+                    { code: "3210", label: "Asfixia" },
+                    { code: "3211", label: "Ahogamiento y sumersiones no mortales" },
+                    { code: "3219", label: "Otros tipos de ahogamiento y asfixia" },
+                ],
+            },
+            {
+                categoria: "Trauma psíquico, choque traumático",
+                items: [
+                    { code: "3310", label: "Efectos de maltrato (tanto físico como psicológico)" },
+                    { code: "3311", label: "Efectos de la electricidad (electrocución, choque eléctrico, etc.)" },
+                    { code: "3312", label: "Efectos del rayo (estado de choque provocado por el rayo, efectos del rayo no especificados en otra parte)" },
+                ],
+            },
+            {
+                categoria: "Reacciones alérgicas agudas causadas por un agente del medio de trabajo.",
+                items: [
+                    { code: "3400", label: "Reacciones alérgicas agudas causadas por un agente del medio de trabajo." },
+                ],
+            },
+            {
+                categoria: "Lesiones múltiples de naturaleza diferente",
+                items: [
+                    { code: "3500", label: "Lesiones múltiples de naturaleza diferente" },
+                ],
+            },
+            {
+                categoria: "Otros efectos adversos no clasificados",
+                items: [
+                    { code: "3600", label: "Otros efectos adversos no clasificados" },
+                ],
+            },
+            {
+                categoria: "Tipo de lesión desconocida o sin especificar",
+                items: [
+                    { code: "3800", label: "Tipo de lesión desconocida o sin especificar" },
+                ],
+            },
+        ];
+        
+        const LIKELIHOOD_LEVELS = [
+            { v: 1, label: "1 · Rara (excepcional)" },
+            { v: 2, label: "2 · Improbable (poco frecuente)" },
+            { v: 3, label: "3 · Posible (ocasional)" },
+            { v: 4, label: "4 · Probable (frecuente)" },
+            { v: 5, label: "5 · Muy probable (esperable)" },
+        ];
+
+        const SEVERITY_LEVELS = [
+            { v: 1, label: "1 · Primeros auxilios / sin pérdida" },
+            { v: 2, label: "2 · Lesión/enfermedad sin días perdidos" },
+            { v: 3, label: "3 · Con días perdidos" },
+            { v: 4, label: "4 · Discapacidad parcial y/o hospitalización" },
+            { v: 5, label: "5 · Muerte o discapacidad total permanente" },
+        ];
+
+        // Actualizado con "Evitar"
+        const CONTROL_LAYERS = [
+            { id: "evitar", label: "Evitar", defaultFactor: 0.1, applyTo: "both" },
+            { id: "eliminacion", label: "Eliminación", defaultFactor: 0.2, applyTo: "both" },
+            { id: "sustitucion", label: "Sustitución", defaultFactor: 0.3, applyTo: "prob" },
+            { id: "ingenieria", label: "Control de ingeniería / colectivo", defaultFactor: 0.5, applyTo: "prob" },
+            { id: "administrativo", label: "Administrativo / organizativo", defaultFactor: 0.7, applyTo: "prob" },
+            { id: "epp", label: "EPP (última barrera)", defaultFactor: 0.85, applyTo: "sev" },
+        ];
+        
+        // --- FIN DE CONSTANTES DE DATOS ---
+
+
+        /**
+         * Inicializa la App de Firebase y los servicios
+         */
+        async function initializeFirebase() {
+            if (!firebaseConfig.apiKey) {
+                console.error("Configuración de Firebase no encontrada. La persistencia de datos no funcionará.");
+                showAlert("Error: No se pudo conectar a la base de datos. Los datos no se guardarán.", true);
+                return;
+            }
+            
+            try {
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+                // setLogLevel('Debug'); // Habilitar logs de Firestore
+
+                // Autenticar usuario
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        userId = user.uid;
+                        console.log("Usuario autenticado:", userId);
+                        
+                        // Mostrar UserID en la UI
+                        if (!userInfoEl) userInfoEl = document.getElementById('user-info');
+                        if (userInfoEl) userInfoEl.textContent = `ID de Sesión: ${userId}`;
+
+                        // Definir rutas de colecciones
+                        const basePath = `artifacts/${appId}/users/${userId}`;
+                        processCollectionRef = collection(db, `${basePath}/procesos`);
+                        scenariosCollectionRef = collection(db, `${basePath}/escenarios`);
+                        
+                        // Iniciar listeners
+                        listenToProcesses();
+                        listenToScenarios();
+                        
+                    } else {
+                        console.log("Usuario no autenticado, intentando iniciar sesión...");
+                    }
+                });
+
+                // Iniciar sesión
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+            } catch (error) {
+                console.error("Error inicializando Firebase:", error);
+                showAlert("Error crítico al conectar con Firebase. Ver la consola.", true);
+            }
+        }
+        
+        // --- Funciones de Firebase ---
+
+        /**
+         * Escucha cambios en la colección de Procesos
+         */
+        function listenToProcesses() {
+            if (!processCollectionRef) return;
+            onSnapshot(query(processCollectionRef), (snapshot) => {
+                processStore = snapshot.docs.map(doc => ({ id: doc.id, name: doc.data().name }));
+                console.log("Procesos cargados:", processStore);
+                updateProcessListDOM();
+            });
+        }
+        
+        /**
+         * Escucha cambios en la colección de Escenarios
+         */
+        function listenToScenarios() {
+            if (!scenariosCollectionRef) return;
+            onSnapshot(query(scenariosCollectionRef), (snapshot) => {
+                scenarioRows = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                console.log("Escenarios cargados:", scenarioRows);
+                updateResultsTableDOM();
+            });
+        }
+
+        /**
+         * Añade un nuevo proceso a Firestore
+         */
+        async function addProcess() {
+            const input = document.getElementById('new-process-input');
+            const name = input.value.trim();
+            if (name && !processStore.find(p => p.name === name)) {
+                try {
+                    await addDoc(processCollectionRef, { name: name });
+                    input.value = '';
+                    showAlert('Proceso añadido con éxito.');
+                } catch (e) {
+                    console.error("Error añadiendo proceso:", e);
+                    showAlert("Error al guardar el proceso.", true);
+                }
+            } else if (processStore.find(p => p.name === name)) {
+                showAlert('Ese proceso ya existe en la lista.', true);
+            }
+        }
+
+        /**
+         * Elimina un proceso de Firestore
+         */
+        async function removeProcess(id, name) {
+            // Confirmación simple (sin usar window.confirm)
+            showAlert(`Para eliminar "${name}", haz clic de nuevo en el botón de eliminar en los próximos 5 seg.`, true);
+            
+            const btn = document.querySelector(`button[data-id="${id}"]`);
+            if (!btn) return;
+
+            const originalOnClick = btn.onclick;
+            btn.classList.add('bg-red-100', 'text-red-700'); // Marcar para confirmar
+            
+            const timeoutId = setTimeout(() => {
+                // Resetear botón si no se confirma
+                btn.onclick = originalOnClick;
+                btn.classList.remove('bg-red-100', 'text-red-700');
+            }, 5000);
+
+            btn.onclick = async () => {
+                // Confirmado
+                clearTimeout(timeoutId);
+                try {
+                    await deleteDoc(doc(db, processCollectionRef.path, id));
+                    showAlert(`Proceso "${name}" eliminado.`);
+                } catch (e) {
+                    console.error("Error eliminando proceso:", e);
+                    showAlert("Error al eliminar el proceso.", true);
+                }
+                // El listener onSnapshot actualizará la UI
+            };
+        }
+
+        /**
+         * Añade una fila de escenario a Firestore
+         */
+        async function addRow() {
+            if (!validateForm()) return; // Validar antes de guardar
+            
+            const newRow = getFormData(); // Obtener datos del formulario
+            
+            try {
+                await addDoc(scenariosCollectionRef, newRow);
+                showAlert('Escenario añadido y guardado.');
+                resetForm(); // Limpiar formulario después de guardar
+                window.scrollTo({ top: 0, behavior: "smooth" });
+            } catch (e) {
+                console.error("Error añadiendo escenario:", e);
+                showAlert("Error al guardar el escenario.", true);
+            }
+        }
+        
+        // --- Funciones de Actualización de DOM (Ahora separadas) ---
+        
+        /**
+         * Actualiza el HTML de la lista de procesos y el select
+         */
+        function updateProcessListDOM() {
+            if (!processListEl) processListEl = document.getElementById('process-list');
+            if (!procesoSelect) procesoSelect = document.getElementById('proceso-select');
+
+            if (!processListEl || !procesoSelect) return;
+            
+            // Guardar el valor actual para restaurarlo
+            const currentSelectVal = procesoSelect.value;
+            
+            processListEl.innerHTML = '';
+            
+            // Limpiar select (dejar la opción placeholder)
+            while (procesoSelect.options.length > 1) procesoSelect.remove(1);
+
+            if (processStore.length === 0) {
+                 processListEl.innerHTML = '<p class="text-sm text-gray-500">Aún no hay procesos. Añade uno arriba.</p>';
+            }
+
+            processStore.forEach(process => {
+                const item = document.createElement('div');
+                item.className = 'flex justify-between items-center p-2 bg-gray-50 rounded-lg text-sm';
+                item.innerHTML = `<span>${process.name}</span>
+                    <button data-id="${process.id}" data-name="${process.name}" class="remove-process-btn text-red-500 hover:text-red-700">
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-4 h-4"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+                    </button>`;
+                processListEl.appendChild(item);
+
+                const option = document.createElement('option');
+                option.value = process.name;
+                option.textContent = process.name;
+                procesoSelect.appendChild(option);
+            });
+            
+            // Restaurar valor si aún existe
+            if (processStore.find(p => p.name === currentSelectVal)) {
+                procesoSelect.value = currentSelectVal;
+            }
+            
+            // Re-asignar eventos a los nuevos botones
+            document.querySelectorAll('.remove-process-btn').forEach(btn => {
+                btn.onclick = (e) => {
+                    const targetBtn = e.currentTarget;
+                    removeProcess(targetBtn.dataset.id, targetBtn.dataset.name);
+                };
+            });
+        }
+        
+        /**
+         * Actualiza la tabla de resultados en el HTML
+         */
+        function updateResultsTableDOM() {
+            if (!resultsTableBody) resultsTableBody = document.getElementById('results-table-body');
+            if (!resultsSection) resultsSection = document.getElementById('results-section');
+            if (!resultsCount) resultsCount = document.getElementById('results-count');
+
+            if (!resultsTableBody || !resultsSection || !resultsCount) return;
+            
+            resultsTableBody.innerHTML = '';
+            resultsCount.textContent = scenarioRows.length;
+
+            if (scenarioRows.length === 0) {
+                resultsSection.style.display = 'none';
+                return;
+            }
+
+            resultsSection.style.display = 'block';
+            const thresholds = getThresholds();
+
+            scenarioRows.forEach(r => {
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-gray-50";
+                
+                tr.innerHTML = `
+                    <td class="p-2 align-top text-xs">
+                        <div class="font-medium">${r.proceso}</div>
+                        <div class="text-gray-600">${r.actividad}</div>
+                        <div class="text-gray-500 italic mt-1 text-[10px]">Peligroso: ${r.procesoPeligroso}</div>
+                    </td>
+                    <td class="p-2 align-top text-xs max-w-xs">${r.peligro}</td>
+                    <td class="p-2 align-top text-xs max-w-xs">${r.eventoFull}</td>
+                    <td class="p-2 align-top text-xs max-w-xs">${r.consecFull}</td>
+                    <td class="p-2 align-top text-xs">
+                        <span class="inline-block px-2 py-0.5 rounded-full ${riskBand(r.baseScore, thresholds).color}">
+                            ${r.baseScore} (${r.baseNivel})
+                        </span>
+                    </td>
+                    <td class="p-2 align-top text-xs max-w-xs">${r.controles}</td>
+                    <td class="p-2 align-top text-xs">
+                        <span class="inline-block px-2 py-0.5 rounded-full ${riskBand(r.residualScore, thresholds).color}">
+                            ${r.residualScore} (${r.residualNivel})
+                        </span>
+                    </td>
+                `;
+                resultsTableBody.appendChild(tr);
+            });
+        }
+        
+        // --- Funciones de Exportación (PDF / CSV) ---
+        
+        /**
+         * Obtiene la imagen del logo como Base64 (necesario para jsPDF)
+         */
+        async function getBase64Image(url) {
+            try {
+                // Usar un proxy si hay problemas de CORS, pero primero intentar directo
+                const response = await fetch(url);
+                if (!response.ok) throw new Error('Respuesta de red no fue OK');
+                const blob = await response.blob();
+                return new Promise((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onloadend = () => resolve(reader.result);
+                    reader.onerror = reject;
+                    reader.readAsDataURL(blob);
+                });
+            } catch (error) {
+                console.error("Error cargando imagen para PDF:", error);
+                showAlert("No se pudo cargar el logo para el PDF, se generará sin él.", true);
+                return null;
+            }
+        }
+
+        /**
+         * Exporta la tabla de escenarios a PDF con cabecera y pie de página
+         */
+        async function exportPDF() {
+            const pdfButton = document.getElementById('export-pdf-btn');
+            pdfButton.textContent = "Generando PDF...";
+            pdfButton.disabled = true;
+
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF({
+                orientation: 'landscape',
+                unit: 'mm',
+                format: 'a4'
+            });
+
+            const logoURL = "https://assets.poap.xyz/74cdc955-1104-48ef-ad81-22f71680e80f.png";
+            let logoDataUrl = null;
+            
+            // Intentar cargar la imagen del logo
+            try {
+                const response = await fetch(logoURL);
+                if (!response.ok) throw new Error('Logo fetch failed');
+                const blob = await response.blob();
+                logoDataUrl = await new Promise((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onloadend = () => resolve(reader.result);
+                    reader.onerror = reject;
+                    reader.readAsDataURL(blob);
+                });
+            } catch (e) {
+                console.warn("No se pudo cargar el logo para el PDF:", e);
+                showAlert("No se pudo cargar el logo (CORS policy?), el PDF se generará sin él.", true);
+            }
+            
+            const tableHeaders = [
+                "Proceso / Actividad / P. Peligroso",
+                "Peligro Específico",
+                "Evento",
+                "Consecuencia",
+                "Riesgo Base",
+                "Controles",
+                "Riesgo Residual"
+            ];
+            
+            const tableBody = scenarioRows.map(r => [
+                `${r.proceso}\n${r.actividad}\n(${r.procesoPeligroso})`,
+                r.peligro,
+                r.eventoFull,
+                r.consecFull,
+                `${r.baseScore} (${r.baseNivel})`,
+                r.controles,
+                `${r.residualScore} (${r.residualNivel})`
+            ]);
+
+            doc.autoTable({
+                head: [tableHeaders],
+                body: tableBody,
+                startY: 28, // Dejar espacio para el header
+                theme: 'striped',
+                headStyles: {
+                    fillColor: [0, 176, 80], // Color marca-verde
+                    textColor: [255, 255, 255]
+                },
+                styles: {
+                    fontSize: 7, // Reducir tamaño de fuente
+                    cellPadding: 1.5,
+                    overflow: 'linebreak'
+                },
+                columnStyles: {
+                    0: { cellWidth: 45 },
+                    1: { cellWidth: 45 },
+                    2: { cellWidth: 45 },
+                    3: { cellWidth: 45 },
+                    4: { cellWidth: 22 },
+                    5: { cellWidth: 40 },
+                    6: { cellWidth: 25 }
+                },
+                didDrawPage: (data) => {
+                    // Header
+                    if (logoDataUrl) {
+                        try {
+                            doc.addImage(logoDataUrl, 'PNG', data.settings.margin.left, 10, 15, 15);
+                        } catch(e) {
+                             console.error("Error al añadir imagen al PDF:", e);
+                        }
+                    }
+                    doc.setFontSize(16);
+                    doc.setFont(undefined, 'bold');
+                    doc.setTextColor(0, 176, 80); // color marca
+                    doc.text("La movida de SST", data.settings.margin.left + 18, 19);
+
+                    doc.setFontSize(12);
+                    doc.setFont(undefined, 'normal');
+                    doc.setTextColor(40, 40, 40);
+                    doc.text("Reporte de Evaluación Preliminar de Riesgos", doc.internal.pageSize.width / 2, 18, { align: 'center' });
+                    
+                    // Footer
+                    const pageHeight = doc.internal.pageSize.height || doc.internal.pageSize.getHeight();
+                    const pageWidth = doc.internal.pageSize.width || doc.internal.pageSize.getWidth();
+                    doc.setFontSize(8);
+                    doc.setTextColor(150, 150, 150);
+                    doc.text(
+                        `Elaborado por David Linares Brea - movidasst@gmail.com`,
+                        data.settings.margin.left,
+                        pageHeight - 10
+                    );
+                    doc.text(
+                        `Página ${data.pageNumber}`,
+                        pageWidth - data.settings.margin.right,
+                        pageHeight - 10,
+                        { align: 'right' }
+                    );
+                }
+            });
+
+            doc.save('evaluacion_sst.pdf');
+            pdfButton.textContent = "Exportar PDF";
+            pdfButton.disabled = false;
+        }
+
+        /**
+         * Exporta la tabla de escenarios a CSV
+         */
+        function exportCSV() {
+            if (scenarioRows.length === 0) {
+                showAlert("No hay datos para exportar.", true);
+                return;
+            }
+            
+            const headers = [
+                "Proceso", "Actividad", "Proceso Peligroso",
+                "Peligro", "Evento", "Consecuencia",
+                "Probabilidad Base", "Severidad Base", "Riesgo Base", "Nivel Base",
+                "Controles",
+                "Probabilidad Residual", "Severidad Residual", "Riesgo Residual", "Nivel Residual",
+                "Gestión del Cambio"
+            ];
+            
+            const lines = scenarioRows.map(r => [
+                r.proceso, r.actividad, r.procesoPeligroso,
+                r.peligro, r.eventoFull, r.consecFull,
+                r.baseProb, r.baseSev, r.baseScore, r.baseNivel,
+                r.controles,
+                r.residualProb, r.residualSev, r.residualScore, r.residualNivel,
+                r.moc
+            ]);
+
+            const csvContent = [
+                headers.map(h => `"${String(h).replace(/"/g, '""')}"`).join(','),
+                ...lines.map(line => 
+                    line.map(val => `"${String(val).replace(/"/g, '""')}"`).join(',')
+                )
+            ].join('\n');
+
+            const blob = new Blob([`\uFEFF${csvContent}`], { type: "text/csv;charset=utf-8;" }); // UTF-8 BOM
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = "evaluacion_preliminar_sst.csv";
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+        
+        // --- Funciones de Lógica de la App (Separadas) ---
+
+        /**
+         * Muestra una alerta custom no-bloqueante
+         */
+        function showAlert(message, isError = false) {
+            const alertBox = document.getElementById('custom-alert');
+            const alertContent = document.getElementById('custom-alert-content');
+            const alertText = document.getElementById('custom-alert-text');
+            const alertIcon = document.getElementById('custom-alert-icon');
+            if (!alertBox || !alertText || !alertContent || !alertIcon) return;
+            
+            // Reset colors
+            alertContent.classList.remove('bg-red-600', 'bg-marca-verde');
+            
+            if (isError) {
+                alertContent.classList.add('bg-red-600');
+                alertIcon.innerHTML = `<path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />`;
+            } else {
+                alertContent.classList.add('bg-marca-verde');
+                alertIcon.innerHTML = `<path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />`;
+            }
+
+            alertText.textContent = message;
+            alertBox.classList.remove('opacity-0', '-translate-y-16', 'pointer-events-none');
+            alertBox.classList.add('opacity-100', 'translate-y-0');
+
+            setTimeout(() => {
+                alertBox.classList.add('opacity-0', '-translate-y-16', 'pointer-events-none');
+                alertBox.classList.remove('opacity-100', 'translate-y-0');
+            }, 3000); // Ocultar después de 3 segundos
+        }
+
+        /**
+         * Popula un <select> con opciones
+         */
+        function populateSelect(selectEl, items, placeholder = "— Selecciona —") {
+            if (!selectEl) return;
+            selectEl.innerHTML = ''; // Limpiar opciones
+            
+            const placeholderOpt = document.createElement('option');
+            placeholderOpt.value = "";
+            placeholderOpt.textContent = placeholder;
+            placeholderOpt.disabled = true;
+            placeholderOpt.selected = true;
+            selectEl.appendChild(placeholderOpt);
+            
+            items.forEach(item => {
+                const option = document.createElement('option');
+                option.value = item.value;
+                option.textContent = item.label;
+                selectEl.appendChild(option);
+            });
+        }
+
+        /**
+         * Popula las categorías de peligros
+         */
+        function populateHazardCategories() {
+            const catSelect = document.getElementById('hazard-category-select');
+            populateSelect(catSelect, HAZARD_CATEGORIES.map((cat, idx) => ({ value: idx, label: cat.category })), "— Selecciona tipo —");
+        }
+        
+        /**
+         * Popula el select de peligros específicos basado en la categoría
+         */
+        function populateHazardItems(categoryIndex) {
+            const itemSelect = document.getElementById('hazard-item-select');
+            if (categoryIndex === null || categoryIndex === "") {
+                populateSelect(itemSelect, [], '— Primero selecciona un tipo —');
+                itemSelect.disabled = true;
+            } else {
+                const items = HAZARD_CATEGORIES[categoryIndex].items.map(item => ({ value: item, label: item }));
+                populateSelect(itemSelect, items, '— Selecciona peligro específico —');
+                itemSelect.disabled = false;
+            }
+        }
+
+        /**
+         * Popula el contenedor de la jerarquía de controles
+         */
+        function populateControls(container, controlLayers) {
+            if (!container) return;
+            container.innerHTML = '';
+            controlLayers.forEach(layer => {
+                const div = document.createElement('div');
+                div.className = "flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border rounded-xl p-2";
+                
+                div.innerHTML = `
+                    <label class="flex items-center gap-2 text-sm cursor-pointer">
+                        <input type="checkbox" id="control-check-${layer.id}" class="control-check rounded text-marca-verde focus:ring-marca-verde-dark">
+                        <span class="font-medium">${layer.label}</span>
+                    </label>
+                    <div class="flex items-center gap-2 text-xs">
+                        <span>Aplica a:</span>
+                        <select id="control-applyTo-${layer.id}" class="control-applyTo rounded-lg border p-1 border-gray-300 focus:ring-1 focus:ring-marca-verde-dark bg-white">
+                            <option value="prob" ${layer.applyTo === 'prob' ? 'selected' : ''}>Probabilidad</option>
+                            <option value="sev" ${layer.applyTo === 'sev' ? 'selected' : ''}>Severidad</option>
+                            <option value="both" ${layer.applyTo === 'both' ? 'selected' : ''}>Ambos</option>
+                        </select>
+                        <span>Factor (0.1-1.0):</span>
+                        <input type="number" id="control-factor-${layer.id}" value="${layer.defaultFactor}" step="0.05" min="0.1" max="1" class="control-factor w-20 rounded-lg border p-1 border-gray-300 focus:ring-1 focus:ring-marca-verde-dark">
+                    </div>
+                `;
+                container.appendChild(div);
+                
+                // Añadir listeners de 'change' a los controles internos
+                div.querySelector(`#control-check-${layer.id}`).addEventListener('change', updateCalculations);
+                div.querySelector(`#control-applyTo-${layer.id}`).addEventListener('change', updateCalculations);
+                div.querySelector(`#control-factor-${layer.id}`).addEventListener('change', updateCalculations);
+            });
+        }
+        
+        /**
+         * Popula el select de items (evento o consecuencia)
+         */
+        function updateItemSelect(catSelectId, itemSelectId, dataArray) {
+            const catIndex = document.getElementById(catSelectId).value;
+            const itemSelect = document.getElementById(itemSelectId);
+            
+            if (catIndex === "") {
+                populateSelect(itemSelect, [], '— Selecciona —');
+                itemSelect.disabled = true;
+            } else {
+                const items = dataArray[catIndex].items.map(it => ({ value: it.code, label: `${it.code} · ${it.label}` }));
+                populateSelect(itemSelect, items, '— Selecciona —');
+                itemSelect.disabled = false;
+            }
+        }
+
+        /**
+         * Obtiene los valores actuales de los criterios de riesgo
+         */
+        function getThresholds() {
+            return {
+                veryHigh: parseInt(document.getElementById('threshold-veryHigh').value) || 20,
+                high: parseInt(document.getElementById('threshold-high').value) || 12,
+                medium: parseInt(document.getElementById('threshold-medium').value) || 6,
+            };
+        }
+
+        /**
+         * Calcula la banda de riesgo (color y etiqueta) basado en el score
+         */
+        function riskBand(score, thresholds) {
+            if (score >= thresholds.veryHigh) return { label: "Muy alto", color: "bg-red-600 text-white" };
+            if (score >= thresholds.high) return { label: "Alto", color: "bg-orange-500 text-white" };
+            if (score >= thresholds.medium) return { label: "Medio", color: "bg-yellow-400 text-black" };
+            return { label: "Bajo", color: "bg-emerald-500 text-white" };
+        }
+
+        /**
+         * Genera el HTML de la Matriz de Riesgo
+         */
+        function RiskMatrix(prob, sev, residualProb, residualSev) {
+            const thresholds = getThresholds();
+            const baseScore = prob * sev;
+            const residualScore = residualProb * residualSev;
+
+            const rows = [5, 4, 3, 2, 1]; // Severidad (filas)
+            const cols = [1, 2, 3, 4, 5]; // Probabilidad (columnas)
+
+            const matrixWrapper = document.createElement('div');
+            matrixWrapper.className = "border rounded-xl overflow-hidden shadow-sm";
+            
+            let gridHTML = '<div class="grid grid-cols-6 text-[10px] sm:text-xs">';
+            // Header
+            gridHTML += '<div class="p-2 font-semibold bg-gray-50 flex items-center justify-center text-center">Sev (↓) \\ Prob (→)</div>';
+            cols.forEach(c => gridHTML += `<div class="p-2 text-center bg-gray-50 font-semibold flex items-center justify-center">${c}</div>`);
+            
+            // Rows
+            rows.forEach(s_val => {
+                gridHTML += `<div class="p-2 font-semibold bg-gray-50 flex items-center justify-center">${s_val}</div>`; // Row header
+                cols.forEach(l_val => {
+                    const score = s_val * l_val;
+                    const band = riskBand(score, thresholds);
+                    const isBase = s_val === sev && l_val === prob;
+                    const isResidual = s_val == residualSev && l_val == residualProb;
+                    
+                    let indicator = "";
+                    if (isBase && isResidual) indicator = "B/R";
+                    else if (isBase) indicator = "B";
+                    else if (isResidual) indicator = "R";
+                    
+                    let indicatorClass = 'bg-black/50 text-white';
+                    if (isResidual && !isBase) indicatorClass = 'bg-blue-600/70 text-white';
+
+                    gridHTML += `
+                        <div class="p-2 text-center border-t relative ${band.color}">
+                            ${score}
+                            ${indicator ? `<span class="absolute top-0.5 right-0.5 text-[8px] font-bold px-1 rounded ${indicatorClass}">${indicator}</span>` : ''}
+                        </div>
+                    `;
+                });
+            });
+            gridHTML += '</div>'; // Cierre grid
+            
+            // Footer
+            gridHTML += `
+                <div class="p-1.5 bg-gray-50 border-t text-[10px] text-gray-600">
+                   B = Riesgo Base (${baseScore}), R = Riesgo Residual (${residualScore})
+                </div>
+            `;
+            
+            matrixWrapper.innerHTML = gridHTML;
+            return matrixWrapper;
+        }
+
+        /**
+         * Recoge todos los datos del formulario en un objeto
+         */
+        function getFormData() {
+            const thresholds = getThresholds();
+            
+            const proceso = document.getElementById('proceso-select').value;
+            const actividad = document.getElementById('actividad').value;
+            const procesoPeligroso = document.getElementById('procesoPeligroso').value;
+            
+            const hazardCatLabel = document.getElementById('hazard-category-select').selectedOptions[0]?.textContent || '';
+            const peligro = document.getElementById('hazard-item-select').value;
+            
+            const eventoCatLabel = document.getElementById('eventoCat').selectedOptions[0]?.textContent.split('(')[0].trim() || '';
+            const eventoLabel = document.getElementById('eventoCode').selectedOptions[0]?.textContent || '';
+            
+            const consecCatLabel = document.getElementById('consecCat').selectedOptions[0]?.textContent.split('(')[0].trim() || '';
+            const consecLabel = document.getElementById('consecCode').selectedOptions[0]?.textContent || '';
+
+            const prob = parseInt(document.getElementById('prob').value);
+            const sev = parseInt(document.getElementById('sev').value);
+            const baseScore = prob * sev;
+            const baseBand = riskBand(baseScore, thresholds);
+
+            const residualProb = parseInt(document.getElementById('residual-prob').value);
+            const residualSev = parseInt(document.getElementById('residual-sev').value);
+            const residualScore = residualProb * residualSev;
+            const residualBand = riskBand(residualScore, thresholds);
+
+            const controles = CONTROL_LAYERS
+                .filter(layer => document.getElementById(`control-check-${layer.id}`).checked)
+                .map(layer => layer.label)
+                .join('; ');
+
+            const moc = [
+                document.getElementById('moc-tecnologia').checked ? "Tecnología" : null,
+                document.getElementById('moc-procedimiento').checked ? "Procedimiento" : null,
+                document.getElementById('moc-personal').checked ? "Personal" : null,
+                document.getElementById('moc-lecciones').checked ? "Lecciones" : null,
+            ].filter(Boolean).join('; ');
+
+            return {
+                proceso,
+                actividad,
+                procesoPeligroso,
+                peligro: `${hazardCatLabel} - ${peligro}`,
+                eventoFull: `${eventoCatLabel} – ${eventoLabel}`,
+                consecFull: `${consecCatLabel} – ${consecLabel}`,
+                baseProb: prob,
+                baseSev: sev,
+                baseScore: baseScore,
+                baseNivel: baseBand.label,
+                controles: controles || "Ninguno",
+                residualProb: residualProb,
+                residualSev: residualSev,
+                residualScore: residualScore,
+                residualNivel: residualBand.label,
+                moc: moc || "No aplica"
+            };
+        }
+        
+        /**
+         * Actualiza todos los cálculos y la UI
+         */
+        function updateCalculations() {
+            const probEl = document.getElementById('prob');
+            const sevEl = document.getElementById('sev');
+            const residualProbEl = document.getElementById('residual-prob');
+            const residualSevEl = document.getElementById('residual-sev');
+            
+            if (!probEl || !sevEl || !residualProbEl || !residualSevEl) return; // Salir si los elementos no están listos
+
+            const prob = parseInt(probEl.value) || 1;
+            const sev = parseInt(sevEl.value) || 1;
+            const thresholds = getThresholds();
+
+            // 1. Riesgo Base
+            const baseScore = prob * sev;
+            const baseBand = riskBand(baseScore, thresholds);
+            document.getElementById('base-score-val').textContent = baseScore;
+            document.getElementById('base-nivel-label').textContent = `Nivel: ${baseBand.label}`;
+            document.getElementById('base-band').className = `w-full rounded-xl border p-2 text-sm ${baseBand.color}`;
+
+            // 2. Riesgo Residual
+            let combinedP = 1.0;
+            let combinedS = 1.0;
+            let activeControls = [];
+
+            CONTROL_LAYERS.forEach(layer => {
+                const checkEl = document.getElementById(`control-check-${layer.id}`);
+                if (checkEl && checkEl.checked) {
+                    activeControls.push(layer.id);
+                    const factor = parseFloat(document.getElementById(`control-factor-${layer.id}`).value) || 1.0;
+                    const applyTo = document.getElementById(`control-applyTo-${layer.id}`).value;
+                    
+                    if (applyTo === 'prob' || applyTo === 'both') {
+                        combinedP *= factor;
+                    }
+                    if (applyTo === 'sev' || applyTo === 'both') {
+                        combinedS *= factor;
+                    }
+                }
+            });
+
+            const residualProb = Math.max(1, Math.min(5, Math.round(prob * combinedP)));
+            const residualSev = Math.max(1, Math.min(5, Math.round(sev * combinedS)));
+            const residualScore = residualProb * residualSev;
+            const residualBand = riskBand(residualScore, thresholds);
+
+            residualProbEl.value = residualProb;
+            residualSevEl.value = residualSev;
+            document.getElementById('residual-score-val').textContent = residualScore;
+            document.getElementById('residual-nivel-label').textContent = `Nivel: ${residualBand.label}`;
+            document.getElementById('residual-band').className = `w-full rounded-xl border p-2 text-sm ${residualBand.color}`;
+            
+            // 3. Aviso de EPP
+            const onlyEPP = activeControls.length === 1 && activeControls[0] === 'epp';
+            document.getElementById('epp-warning').style.display = onlyEPP ? 'block' : 'none';
+            
+            // 4. Actualizar Matriz
+            const matrixContainer = document.getElementById('matrix-container');
+            if(matrixContainer) {
+                matrixContainer.innerHTML = '';
+                matrixContainer.appendChild(RiskMatrix(prob, sev, residualProb, residualSev));
+            }
+        }
+
+        /**
+         * Resetea el formulario a sus valores por defecto
+         */
+        function resetForm() {
+            document.getElementById('proceso-select').value = '';
+            document.getElementById('actividad').value = '';
+            document.getElementById('procesoPeligroso').value = '';
+            
+            document.getElementById('hazard-category-select').value = '';
+            populateHazardItems(null); // Resetea y deshabilita
+            
+            document.getElementById('eventoCat').value = '';
+            populateSelect(document.getElementById('eventoCode'), [], '— Selecciona —');
+            document.getElementById('eventoCode').disabled = true;
+            
+            document.getElementById('consecCat').value = '';
+            populateSelect(document.getElementById('consecCode'), [], '— Selecciona —');
+            document.getElementById('consecCode').disabled = true;
+
+            document.getElementById('prob').value = 1;
+            document.getElementById('sev').value = 1;
+
+            CONTROL_LAYERS.forEach(layer => {
+                const checkEl = document.getElementById(`control-check-${layer.id}`);
+                if (checkEl) checkEl.checked = false;
+            });
+            
+            ['moc-tecnologia', 'moc-procedimiento', 'moc-personal', 'moc-lecciones'].forEach(id => {
+                const mocEl = document.getElementById(id);
+                if (mocEl) mocEl.checked = false;
+            });
+
+            updateCalculations();
+            validateForm();
+            document.getElementById('proceso-select').focus();
+        }
+        
+        /**
+         * Valida el formulario para habilitar el botón "Añadir"
+         */
+        function validateForm() {
+            const btn = document.getElementById('add-row-btn');
+            if (!btn) return false;
+
+            const isValid = 
+                document.getElementById('proceso-select')?.value &&
+                document.getElementById('actividad')?.value.trim() &&
+                document.getElementById('procesoPeligroso')?.value.trim() &&
+                document.getElementById('hazard-item-select')?.value &&
+                document.getElementById('eventoCode')?.value &&
+                document.getElementById('consecCode')?.value;
+
+            btn.disabled = !isValid;
+            return isValid;
+        }
+        
+        /**
+         * Wrapper seguro para añadir listeners
+         */
+        const safeAddListener = (id, event, handler) => {
+            const el = document.getElementById(id);
+            if (el) {
+                el.addEventListener(event, handler);
+            } else {
+                console.error(`Error de inicialización: Elemento no encontrado con ID: ${id}`);
+            }
+        };
+        
+        // --- Hacer funciones globales para que los botones HTML las vean ---
+        // (Esto es crucial cuando se usa type="module")
+        window.addProcess = addProcess;
+        window.addRow = addRow;
+        window.resetForm = resetForm;
+        window.exportCSV = exportCSV;
+        window.exportPDF = exportPDF;
+        window.updateItemSelect = updateItemSelect;
+        window.populateHazardItems = populateHazardItems;
+        window.updateCalculations = updateCalculations;
+        window.validateForm = validateForm;
+        
+        
+        // --- Inicialización ---
+        document.addEventListener('DOMContentLoaded', () => {
+            // Asignar elementos DOM a variables globales
+            processListEl = document.getElementById('process-list');
+            procesoSelect = document.getElementById('proceso-select');
+            resultsTableBody = document.getElementById('results-table-body');
+            resultsSection = document.getElementById('results-section');
+            resultsCount = document.getElementById('results-count');
+            userInfoEl = document.getElementById('user-info');
+            
+            // --- 1. Popular todos los inputs dinámicos ---
+            populateHazardCategories();
+            populateHazardItems(null);
+            populateControls(document.getElementById('controls-container'), CONTROL_LAYERS);
+            
+            populateSelect(document.getElementById('eventoCat'), EVENTOS.map((g, idx) => ({ value: idx, label: g.categoria })), "— Selecciona categoría —");
+            populateSelect(document.getElementById('consecCat'), CONSECUENCIAS.map((g, idx) => ({ value: idx, label: g.categoria })), "— Selecciona categoría —");
+            
+            populateSelect(document.getElementById('prob'), LIKELIHOOD_LEVELS.map(o => ({ value: o.v, label: o.label })));
+            populateSelect(document.getElementById('sev'), SEVERITY_LEVELS.map(o => ({ value: o.v, label: o.label })));
+            
+            
+            // --- 2. Listeners (con verificación de nulidad) ---
+            safeAddListener('add-process-btn', 'click', addProcess);
+            safeAddListener('new-process-input', 'keypress', (e) => {
+                if (e.key === 'Enter') addProcess();
+            });
+
+            safeAddListener('eventoCat', 'change', () => updateItemSelect('eventoCat', 'eventoCode', EVENTOS));
+            safeAddListener('consecCat', 'change', () => updateItemSelect('consecCat', 'consecCode', CONSECUENCIAS));
+            safeAddListener('hazard-category-select', 'change', (e) => populateHazardItems(e.target.value));
+
+            // Listeners para recalcular
+            const inputsToRecalculate = [
+                document.getElementById('prob'), 
+                document.getElementById('sev'),
+                ...document.querySelectorAll('input[id^="threshold-"]')
+            ];
+            inputsToRecalculate.forEach(el => {
+                if (el) {
+                    el.addEventListener('change', updateCalculations);
+                } else {
+                    console.error("Error: Elemento nulo en inputsToRecalculate");
+                }
+            });
+            // Nota: Los listeners para los controles se añaden dinámicamente en populateControls()
+            
+            // Listeners para validar
+            const inputsToValidate = [
+                procesoSelect,
+                document.getElementById('actividad'),
+                document.getElementById('procesoPeligroso'),
+                document.getElementById('hazard-item-select'),
+                document.getElementById('eventoCode'),
+                document.getElementById('consecCode')
+            ];
+            inputsToValidate.forEach(el => {
+                if (el) {
+                    el.addEventListener('input', validateForm);
+                    el.addEventListener('change', validateForm);
+                } else {
+                    console.error("Error: Elemento nulo en inputsToValidate");
+                }
+            });
+
+            safeAddListener('add-row-btn', 'click', addRow);
+            safeAddListener('reset-form-btn', 'click', resetForm);
+            safeAddListener('export-csv-btn', 'click', exportCSV);
+            safeAddListener('export-pdf-btn', 'click', exportPDF);
+            
+            // --- 3. Carga inicial ---
+            updateCalculations();
+            validateForm(); 
+            
+            // --- 4. Iniciar Firebase ---
+            initializeFirebase();
+        });
+        
+    </script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            display: flex;
+            flex-direction: column;
+            min-height: 100vh;
+        }
+        main {
+            flex-grow: 1;
+        }
+        details > summary {
+            list-style: none;
+            cursor: pointer;
+        }
+        details > summary::-webkit-details-marker {
+            display: none;
+        }
+        details[open] .arrow-down {
+            transform: rotate(180deg);
+        }
+        
+        /* Estilos para Alerta Custom */
+        #custom-alert {
+            transition: opacity 0.3s ease, transform 0.3s ease;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 text-gray-900">
+
+    <!-- Contenedor de Alerta Custom -->
+    <div id="custom-alert" class="fixed top-0 left-0 right-0 z-50 flex justify-center p-4 opacity-0 transform -translate-y-16 pointer-events-none">
+        <div id="custom-alert-content" class="p-4 bg-red-600 text-white rounded-lg shadow-lg flex items-center gap-3">
+            <svg id="custom-alert-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-6 h-6">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+            </svg>
+            <span id="custom-alert-text">Este es un mensaje de error</span>
+        </div>
+    </div>
+    
+    <!-- Header -->
+    <header class="sticky top-0 z-10 bg-marca-verde text-white shadow-md">
+        <div class="mx-auto max-w-5xl px-4 py-3 flex items-center justify-between">
+            <div class="flex items-center gap-3">
+                <img src="https://assets.poap.xyz/74cdc955-1104-48ef-ad81-22f71680e80f.png" alt="Logo La movida de SST" class="h-10 w-10 rounded-full border-2 border-white"
+                     onerror="this.style.display='none'"> <!-- Fallback por si la imagen falla -->
+                <div>
+                    <h1 class="text-base sm:text-lg font-bold">La movida de SST</h1>
+                    <a href="https://www.movidasst.com" target="_blank" class="text-xs text-white/80 hover:underline">www.movidasst.com</a>
+                </div>
+            </div>
+            <h2 class="text-sm sm:text-base font-semibold text-right">Guía de Evaluación Preliminar de Riesgos</h2>
+        </div>
+    </header>
+
+    <!-- Contenido Principal -->
+    <main class="mx-auto max-w-5xl px-4 py-6 space-y-6">
+
+        <!-- Info de Sesión (para Firebase) -->
+        <div id="user-info" class="text-xs text-center text-gray-500">
+            Conectando a la base de datos...
+        </div>
+
+        <!-- Glosario -->
+        <section class="rounded-2xl border bg-white p-4 shadow-sm">
+            <details>
+                <summary class="flex justify-between items-center font-semibold text-base cursor-pointer">
+                    Glosario de Términos (Haz clic para expandir)
+                    <svg class="w-5 h-5 transition-transform arrow-down" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
+                    </svg>
+                </summary>
+                <div class="mt-4 pt-4 border-t border-gray-200 text-sm space-y-3">
+                    <p><strong>Proceso Productivo:</strong> Secuencia de operaciones para transformar materias primas en bienes o servicios, añadiendo valor. Es la visión macro de "qué hace la empresa".</p>
+                    <p><strong>Proceso de Trabajo:</strong> La sucesión de actividades humanas (tareas) dentro del proceso productivo, usando medios de trabajo (máquinas, herramientas) sobre un objeto (materia prima), en un entorno y organización definidos.</p>
+                    <p><strong>Proceso Peligroso:</strong> La interacción entre el trabajador (sujeto) y los componentes del proceso de trabajo (objeto, medios, ambiente, organización) que tiene el potencial de causar daño (accidente o enfermedad).</p>
+                    <p><strong>Peligro:</strong> Fuente con potencial de causar daño (lesión o enfermedad). Es el "qué" puede causar daño (ej. una cuchilla, un solvente, una carga pesada).</p>
+                    <p><strong>Evento:</strong> Suceso que surge de la exposición al peligro. Es el "cómo" ocurre el contacto con el peligro (ej. corte, inhalación, caída, atrapamiento).</p>
+                    <p><strong>Consecuencia:</strong> El daño (lesión o enfermedad) resultante del evento (ej. herida abierta, intoxicación, fractura, amputación).</p>
+                    <p><strong>Riesgo:</strong> Combinación de la **Probabilidad** de que ocurra un evento peligroso y la **Severidad** (consecuencia) del daño que puede causar. Es la "medida" del peligro.</p>
+                </div>
+            </details>
+        </section>
+
+        <!-- Gestión de Procesos (Conectado a Firebase) -->
+        <section class="rounded-2xl border bg-white p-4 shadow-sm space-y-4">
+            <h2 class="text-base font-semibold">Gestión de Procesos de Trabajo</h2>
+            <p class="text-sm text-gray-600">Añade aquí los procesos de trabajo. Se guardarán en tu sesión.</p>
+            <div class="flex flex-col sm:flex-row gap-2">
+                <input type="text" id="new-process-input" placeholder="Ej.: Soldadura en Taller" class="flex-grow mt-1 w-full rounded-xl border p-2 text-sm border-gray-300 focus:ring-2 focus:ring-marca-verde-dark">
+                <button id="add-process-btn" class="mt-1 sm:mt-0 px-4 py-2 rounded-xl bg-marca-verde text-white font-semibold shadow-sm hover:bg-marca-verde-dark focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-marca-verde-dark">
+                    Añadir Proceso
+                </button>
+            </div>
+            <div id="process-list" class="space-y-2">
+                <!-- Procesos añadidos por JS desde Firebase -->
+            </div>
+        </section>
+
+        <!-- Formulario de Evaluación -->
+        <section class="rounded-2xl border bg-white p-4 shadow-sm space-y-4">
+            <h2 class="text-base font-semibold">Formulario de Evaluación (Por Peligro)</h2>
+            
+            <!-- CAMPO 1 -->
+            <div>
+                <label for="proceso-select" class="block text-sm font-medium">1. Proceso de trabajo</label>
+                <select id="proceso-select" class="mt-1 w-full rounded-xl border p-2 text-sm border-gray-300 focus:ring-2 focus:ring-marca-verde-dark bg-white">
+                    <option value="">— Selecciona un proceso —</option>
+                    <!-- Opciones por JS desde Firebase -->
+                </select>
+            </div>
+            
+            <!-- CAMPO 2 -->
+            <div>
+                <label for="actividad" class="block text-sm font-medium">2. Actividad</label>
+                <input id="actividad" placeholder="Ej.: Bloqueo/etiquetado y pruebas de tensión" class="mt-1 w-full rounded-xl border p-2 text-sm border-gray-300 focus:ring-2 focus:ring-marca-verde-dark" />
+            </div>
+
+            <!-- CAMPO 3 -->
+            <div>
+                <label for="procesoPeligroso" class="block text-sm font-medium">3. Proceso peligroso (descripción)</label>
+                <textarea id="procesoPeligroso" rows="3" placeholder="Describe la interacción que genera la exposición" class="mt-1 w-full rounded-xl border p-2 text-sm border-gray-300 focus:ring-2 focus:ring-marca-verde-dark"></textarea>
+            </div>
+            
+            <!-- CAMPO 4 (Modificado a Selects) -->
+            <div>
+                <label class="block text-sm font-medium">4. Identificación de Peligro Específico</label>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-2">
+                    <div class="md:col-span-1">
+                         <label for="hazard-category-select" class="block text-xs font-medium text-gray-600">a) Selecciona el Tipo</label>
+                        <select id="hazard-category-select" class="mt-1 w-full rounded-xl border p-2 text-sm border-gray-300 focus:ring-2 focus:ring-marca-verde-dark bg-white">
+                            <!-- JS -->
+                        </select>
+                    </div>
+                    <div class="md:col-span-1">
+                        <label for="hazard-item-select" class="block text-xs font-medium text-gray-600">b) Selecciona el Peligro Específico</label>
+                        <select id="hazard-item-select" class="mt-1 w-full rounded-xl border p-2 text-sm border-gray-300 focus:ring-2 focus:ring-marca-verde-dark bg-white" disabled>
+                            <option value="">— Primero selecciona un tipo —</option>
+                            <!-- JS -->
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <!-- CAMPO 5 Y 6 -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-sm font-medium">5. Evento (¿Qué puede pasar?)</label>
+                    <select id="eventoCat" class="mt-1 w-full rounded-xl border p-2 text-sm border-gray-300 focus:ring-2 focus:ring-marca-verde-dark bg-white">
+                        <!-- JS -->
+                    </select>
+                    <select id="eventoCode" class="mt-2 w-full rounded-xl border p-2 text-sm border-gray-300 focus:ring-2 focus:ring-marca-verde-dark bg-white" disabled>
+                        <option value="">— Selecciona —</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label class="block text-sm font-medium">6. Consecuencia (¿Cuál es el daño?)</label>
+                    <select id="consecCat" class="mt-1 w-full rounded-xl border p-2 text-sm border-gray-300 focus:ring-2 focus:ring-marca-verde-dark bg-white">
+                        <!-- JS -->
+                    </select>
+                    <select id="consecCode" class="mt-2 w-full rounded-xl border p-2 text-sm border-gray-300 focus:ring-2 focus:ring-marca-verde-dark bg-white" disabled>
+                        <option value="">— Selecciona —</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- CAMPO 7: Riesgo base -->
+            <div class="pt-4 border-t">
+                 <label class="block text-sm font-medium">7. Evaluación del Riesgo Base (Sin Controles)</label>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-2">
+                    <div>
+                        <label for="prob" class="block text-xs font-medium text-gray-600">Probabilidad (1–5)</label>
+                        <select id="prob" class="mt-1 w-full rounded-xl border p-2 text-sm border-gray-300 focus:ring-2 focus:ring-marca-verde-dark bg-white">
+                            <!-- JS -->
+                        </select>
+                    </div>
+                    <div>
+                        <label for="sev" class="block text-xs font-medium text-gray-600">Severidad (1–5)</label>
+                        <select id="sev" class="mt-1 w-full rounded-xl border p-2 text-sm border-gray-300 focus:ring-2 focus:ring-marca-verde-dark bg-white">
+                            <!-- JS -->
+                        </select>
+                    </div>
+                    <div class="flex items-end">
+                        <div id="base-band" class="w-full rounded-xl border p-2 text-sm">
+                            <div class="flex justify-between"><span>Riesgo base</span><span id="base-score-val" class="font-semibold">1</span></div>
+                            <div id="base-nivel-label" class="text-xs opacity-90">Nivel: Bajo</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- CAMPO 8: Controles -->
+            <div class="pt-4 border-t">
+                <label class="block text-sm font-medium">8. Medidas de prevención y control (Jerarquía AIHA)</label>
+                <div id="controls-container" class="mt-2 space-y-2">
+                    <!-- Controles generados por JS -->
+                </div>
+                <div id="epp-warning" class="hidden text-xs text-orange-700 bg-orange-50 border border-orange-200 rounded-lg p-2 mt-2">
+                    Aviso: Solo seleccionaste <b>EPP</b>. Considera controles superiores (Evitar, Eliminación, Sustitución, Ingeniería) antes del EPP.
+                </div>
+            </div>
+
+            <!-- CAMPO 9: Riesgo residual -->
+            <div class="pt-4 border-t">
+                <label class="block text-sm font-medium">9. Evaluación del Riesgo Residual (Con Controles)</label>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-2">
+                    <div>
+                        <label class="block text-xs font-medium text-gray-600">Prob. residual (auto)</label>
+                        <input readonly id="residual-prob" value="1" class="mt-1 w-full rounded-xl border p-2 text-sm bg-gray-100 border-gray-300" />
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-gray-600">Sev. residual (auto)</label>
+                        <input readonly id="residual-sev" value="1" class="mt-1 w-full rounded-xl border p-2 text-sm bg-gray-100 border-gray-300" />
+                    </div>
+                    <div class="flex items-end">
+                        <div id="residual-band" class="w-full rounded-xl border p-2 text-sm">
+                            <div class="flex justify-between"><span>Riesgo residual</span><span id="residual-score-val" class="font-semibold">1</span></div>
+                            <div id="residual-nivel-label" class="text-xs opacity-90">Nivel: Bajo</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Matriz y Criterios -->
+            <div class="pt-4 border-t grid grid-cols-1 md:grid-cols-2 gap-4">
+                <!-- Criterios editables -->
+                <div class="rounded-xl border p-3">
+                    <div class="text-sm font-medium mb-2">Criterios de riesgo (Ajustables)</div>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                        <label class="flex items-center gap-2">Muy alto ≥
+                            <input type="number" id="threshold-veryHigh" min="1" max="25" value="20" class="w-20 rounded-lg border p-1 border-gray-300 focus:ring-1 focus:ring-marca-verde-dark" />
+                        </label>
+                        <label class="flex items-center gap-2">Alto ≥
+                            <input type="number" id="threshold-high" min="1" max="25" value="12" class="w-20 rounded-lg border p-1 border-gray-300 focus:ring-1 focus:ring-marca-verde-dark" />
+                        </label>
+                        <label class="flex items-center gap-2">Medio ≥
+                            <input type="number" id="threshold-medium" min="1" max="25" value="6" class="w-20 rounded-lg border p-1 border-gray-300 focus:ring-1 focus:ring-marca-verde-dark" />
+                        </label>
+                    </div>
+                    <p class="text-[10px] text-gray-500 mt-2">Nivel 'Bajo' es automático (menor que Medio).</p>
+                </div>
+                <!-- Matriz de preview (visual) -->
+                <div id="matrix-container" class="mt-4 md:mt-0">
+                    <!-- Matriz generada por JS -->
+                </div>
+            </div>
+
+            <!-- CAMPO 10: Gestión del Cambio (MOC) -->
+            <div class="pt-4 border-t">
+                <label class="block text-sm font-medium">10. Gestión del Cambio (8.1.3)</label>
+                <p class="mt-1 text-xs text-gray-500">Marcar si esta evaluación se debe a un cambio.</p>
+                <div class="mt-2 space-y-2">
+                    <label class="flex items-center gap-2 text-sm cursor-pointer">
+                        <input type="checkbox" id="moc-tecnologia" class="rounded text-marca-verde focus:ring-marca-verde-dark"/>
+                        <span>Cambio de tecnología, equipos o materiales</span>
+                    </label>
+                    <label class="flex items-center gap-2 text-sm cursor-pointer">
+                        <input type="checkbox" id="moc-procedimiento" class="rounded text-marca-verde focus:ring-marca-verde-dark"/>
+                        <span>Cambio de procedimiento, proceso u organización</span>
+                    </label>
+                    <label class="flex items-center gap-2 text-sm cursor-pointer">
+                        <input type="checkbox" id="moc-personal" class="rounded text-marca-verde focus:ring-marca-verde-dark"/>
+                        <span>Cambio de personal (nuevo, contratista, reubicado)</span>
+                    </label>
+                    <label class="flex items-center gap-2 text-sm cursor-pointer">
+                        <input type="checkbox" id="moc-lecciones" class="rounded text-marca-verde focus:ring-marca-verde-dark"/>
+                        <span>Se incorporan lecciones de incidentes previos</span>
+                    </label>
+                </div>
+            </div>
+
+            <!-- Acciones -->
+            <div class="flex flex-col sm:flex-row gap-3 pt-4 border-t border-gray-200">
+                <button id="add-row-btn" class="w-full sm:w-auto flex-1 px-4 py-2 rounded-xl bg-blue-600 text-white font-semibold shadow-sm disabled:opacity-50 disabled:cursor-not-allowed transition-colors hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500">
+                    Agregar escenario a la tabla
+                </button>
+                <button id="reset-form-btn" class="w-full sm:w-auto px-4 py-2 rounded-xl bg-gray-100 text-gray-700 border border-gray-300 hover:bg-gray-200 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-400">
+                    Limpiar formulario
+                </button>
+            </div>
+        </section>
+
+        <!-- Tabla de resultados (Conectada a Firebase) -->
+        <section id="results-section" class="rounded-2xl border bg-white p-4 shadow-sm" style="display: none;">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between mb-3">
+                <h2 class="text-base font-semibold">Tabla de Escenarios Guardados (<span id="results-count">0</span>)</h2>
+                <div class="flex gap-2 mt-2 sm:mt-0">
+                    <button id="export-pdf-btn" class="px-3 py-1.5 rounded-xl bg-red-600 text-white text-sm font-medium shadow-sm hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500">
+                        Exportar PDF
+                    </button>
+                    <button id="export-csv-btn" class="px-3 py-1.5 rounded-xl bg-marca-verde text-white text-sm font-medium shadow-sm hover:bg-marca-verde-dark focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-marca-verde-dark">
+                        Exportar CSV
+                    </button>
+                </div>
+            </div>
+            <div class="overflow-x-auto rounded-lg border border-gray-200">
+                <table class="w-full min-w-[1000px] text-xs">
+                    <thead class="bg-gray-50 text-left">
+                        <tr>
+                            <th class="p-2 font-medium">Proceso / Actividad / P. Peligroso</th>
+                            <th class="p-2 font-medium">Peligro Específico</th>
+                            <th class="p-2 font-medium">Evento</th>
+                            <th class="p-2 font-medium">Consecuencia</th>
+                            <th class="p-2 font-medium">Riesgo Base</th>
+                            <th class="p-2 font-medium">Controles</th>
+                            <th class="p-2 font-medium">Riesgo Residual</th>
+                        </tr>
+                    </thead>
+                    <tbody id="results-table-body" class="divide-y divide-gray-200">
+                        <!-- Filas por JS desde Firebase -->
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+
+    <!-- Pie de página -->
+    <footer class="w-full bg-gray-800 text-white p-4 text-center text-xs">
+        Elaborado por David Linares Brea - <a href="mailto:movidasst@gmail.com" class="hover:underline text-marca-verde-dark">movidasst@gmail.com</a>
+    </footer>
+
+</body>
+</html>
